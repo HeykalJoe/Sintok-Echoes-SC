@@ -9,22 +9,38 @@ const nodemailer = require("nodemailer");
 const cors = require("cors");
 const db = require("./db");
 const { createAdminAuth } = require('./admin_auth');
+const { createGmailApiSender } = require('./gmail_api_sender');
+const EMAIL_PROVIDER = (process.env.EMAIL_PROVIDER || 'smtp').toLowerCase();
 const ENABLE_USER_SUGGESTIONS = process.env.ENABLE_USER_SUGGESTIONS === '1' || process.env.ENABLE_USER_SUGGESTIONS === 'true';
 const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
 const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
 const SMTP_SECURE = process.env.SMTP_SECURE === '1' || process.env.SMTP_SECURE === 'true' || SMTP_PORT === 465;
 const SMTP_USER = process.env.SMTP_USER;
 const SMTP_PASS = process.env.SMTP_PASS;
-const SMTP_FROM = process.env.SMTP_FROM || `"Sintok Echoes" <${SMTP_USER || 'sintokechoes@gmail.com'}>`;
+const GMAIL_SENDER = process.env.GMAIL_SENDER || SMTP_USER;
+const EMAIL_FROM = process.env.EMAIL_FROM || (EMAIL_PROVIDER === 'gmail-api'
+  ? `"Sintok Echoes" <${GMAIL_SENDER || 'sintokechoes@gmail.com'}>`
+  : process.env.SMTP_FROM || `"Sintok Echoes" <${SMTP_USER || 'sintokechoes@gmail.com'}>`);
 const adminAuth = createAdminAuth({
   password: process.env.ADMIN_PASSWORD,
   secureCookies: process.env.NODE_ENV === 'production'
 });
+const gmailApiSender = createGmailApiSender({
+  clientId: process.env.GMAIL_CLIENT_ID,
+  clientSecret: process.env.GMAIL_CLIENT_SECRET,
+  refreshToken: process.env.GMAIL_REFRESH_TOKEN
+});
 
 // Startup checks for required sensitive environment variables
 // By default we warn instead of failing — this allows running the server in development without SMTP/GROQ.
-if (!SMTP_PASS) {
+if (EMAIL_PROVIDER === 'smtp' && !SMTP_PASS) {
   console.warn('Warning: SMTP_PASS environment variable is not set. Email sending may fail or be disabled.');
+}
+
+if (EMAIL_PROVIDER === 'gmail-api' &&
+    (!process.env.GMAIL_CLIENT_ID || !process.env.GMAIL_CLIENT_SECRET ||
+      !process.env.GMAIL_REFRESH_TOKEN || !GMAIL_SENDER)) {
+  console.warn('Warning: Gmail API email delivery is selected but its OAuth or sender configuration is incomplete.');
 }
 
 if (!process.env.ADMIN_PASSWORD) {
@@ -386,6 +402,7 @@ app.delete('/admin/confessions/:id', adminAuth.requireAdmin, (req, res) => {
 
 // Prepare transporter variable. We'll initialize it on startup with initTransporter().
 let transporter = null;
+let gmailApiReady = false;
 
 function createSmtpTransporter() {
   if (!SMTP_USER || !SMTP_PASS) return null;
@@ -406,6 +423,21 @@ function createSmtpTransporter() {
 
 // Initialize SMTP transporter with provided credentials.
 async function initTransporter() {
+  if (EMAIL_PROVIDER === 'gmail-api') {
+    if (!process.env.GMAIL_CLIENT_ID || !process.env.GMAIL_CLIENT_SECRET ||
+        !process.env.GMAIL_REFRESH_TOKEN || !GMAIL_SENDER) {
+      console.error('Gmail API is not configured. Set its OAuth credentials and GMAIL_SENDER.');
+      return;
+    }
+    gmailApiReady = true;
+    console.log('Gmail API email sender initialized.');
+    return;
+  }
+
+  if (EMAIL_PROVIDER !== 'smtp') {
+    throw new Error('EMAIL_PROVIDER must be either smtp or gmail-api.');
+  }
+
   const t = createSmtpTransporter();
   if (t) {
     transporter = t;
@@ -434,6 +466,42 @@ async function initTransporter() {
   }
 }
 
+function sendEmail(mailOptions, callback) {
+  let sendPromise;
+  if (EMAIL_PROVIDER === 'gmail-api') {
+    sendPromise = gmailApiReady
+      ? gmailApiSender.sendMail(mailOptions)
+      : Promise.reject(Object.assign(new Error('Gmail API email delivery is not configured.'), {
+          code: 'GMAIL_API_NOT_CONFIGURED'
+        }));
+  } else if (transporter) {
+    sendPromise = transporter.sendMail(mailOptions);
+  } else {
+    sendPromise = Promise.reject(Object.assign(new Error('Email transport is not configured.'), {
+      code: 'EMAIL_TRANSPORT_NOT_CONFIGURED'
+    }));
+  }
+
+  if (typeof callback === 'function') {
+    sendPromise.then(
+      info => callback(null, info),
+      error => callback(error)
+    );
+    return;
+  }
+  return sendPromise;
+}
+
+function logMailFailure(context, error) {
+  const details = {};
+  if (error && error.code) details.code = error.code;
+  if (error && error.statusCode) details.statusCode = error.statusCode;
+  if (error && error.responseCode) details.responseCode = error.responseCode;
+  if (error && error.command) details.command = error.command;
+  if (Object.keys(details).length === 0) details.type = error && error.name ? error.name : 'UnknownError';
+  console.error(context, details);
+}
+
 // API to send confession
 
 
@@ -454,15 +522,15 @@ app.post("/send", async (req, res) => {
         const safeEarlySolution = earlySolution || earlySolutionFallback;
         const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${safeEarlySolution}\n---\n`;
         const userMailOptions = {
-          from: SMTP_FROM,
+          from: EMAIL_FROM,
           to: userEmail,
           subject: "Your Confession Copy - Sintok's Echoes",
           text: userMailText
         };
-        transporter.sendMail(userMailOptions, (userError, userInfo) => {
+        sendEmail(userMailOptions, (userError, userInfo) => {
           if (userError) {
-            console.error('Failed to send copy to user (copyOnly):', userError);
-            return res.send({ message: "Failed to send a copy to your email.", emailError: userError && userError.message ? userError.message : String(userError) });
+            logMailFailure('Failed to send copy to user (copyOnly):', userError);
+            return res.status(502).send({ message: "Failed to send a copy to your email." });
           }
           res.send({ message: "A copy of your confession was sent to your email.", earlySolution: safeEarlySolution });
         });
@@ -582,7 +650,7 @@ app.post("/send", async (req, res) => {
   mailText += `\nSentiment: ${sentimentLabel} (score: ${sentimentScore})\nTopic: ${topicLabel}`;
 
   const mailOptions = {
-    from: SMTP_FROM,
+    from: EMAIL_FROM,
     to: recipientEmail,
     subject: "New Anonymous Confession",
     text: mailText
@@ -605,21 +673,18 @@ app.post("/send", async (req, res) => {
         console.error('Failed to save confession to DB:', dbErr);
         return res.status(500).send("Failed to save confession to DB");
       }
-      transporter.sendMail(mailOptions, (error, info) => {
+      sendEmail(mailOptions, (error, info) => {
         // Helper to obtain Ethereal preview URL when available
         const previewUrl = info && typeof nodemailer.getTestMessageUrl === 'function' ? nodemailer.getTestMessageUrl(info) : null;
 
         if (error) {
           // Log concise error details
-          console.error('Failed to send department notification email:', error && error.message);
-          if (error && error.code) console.error('  code:', error.code);
-          if (error && error.response) console.error('  response:', error.response);
+          logMailFailure('Failed to send department notification email:', error);
 
           return res.send({
             message: "Confession saved, but failed to send department notification email.",
             nlp: nlpResult,
             summary: summaryText,
-            emailError: error && error.message ? error.message : String(error)
           });
         }
 
@@ -632,16 +697,14 @@ app.post("/send", async (req, res) => {
             const earlySolutionFallback = "We're sorry — we couldn't generate suggestions at this time.";
             const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${earlySolutionFallback}\n---\n`;
             const userMailOptions = {
-              from: SMTP_FROM,
+              from: EMAIL_FROM,
               to: userEmail,
               subject: "Your Confession Copy - Sintok's Echoes",
               text: userMailText
             };
-            transporter.sendMail(userMailOptions, (userError, userInfo) => {
+            sendEmail(userMailOptions, (userError, userInfo) => {
               if (userError) {
-                console.error('Failed to send copy to user:', userError && userError.message);
-                if (userError && userError.code) console.error('  code:', userError.code);
-                if (userError && userError.response) console.error('  response:', userError.response);
+                logMailFailure('Failed to send copy to user:', userError);
                 return res.send({
                   message: "Confession sent, but failed to send copy to your email.",
                   nlp: nlpResult,
@@ -663,14 +726,14 @@ app.post("/send", async (req, res) => {
               if (!earlySolution) earlySolution = "We're sorry — we couldn't generate suggestions at this time.";
               const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${earlySolution}\n---\n`;
               const userMailOptions = {
-                from: SMTP_FROM,
+                from: EMAIL_FROM,
                 to: userEmail,
                 subject: "Your Confession Copy - Sintok's Echoes",
                 text: userMailText
               };
-              transporter.sendMail(userMailOptions, (userError, userInfo) => {
+              sendEmail(userMailOptions, (userError, userInfo) => {
                 if (userError) {
-                  console.error('Failed to send copy to user:', userError);
+                  logMailFailure('Failed to send copy to user:', userError);
                   return res.send({
                     message: "Confession sent, but failed to send copy to your email.",
                     nlp: nlpResult,
@@ -690,14 +753,14 @@ app.post("/send", async (req, res) => {
               const earlySolution = "We're sorry — we couldn't generate suggestions at this time.";
               const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${earlySolution}\n---\n`;
               const userMailOptions = {
-                from: SMTP_FROM,
+                from: EMAIL_FROM,
                 to: userEmail,
                 subject: "Your Confession Copy - Sintok's Echoes",
                 text: userMailText
               };
-              transporter.sendMail(userMailOptions, (userError, userInfo) => {
+              sendEmail(userMailOptions, (userError, userInfo) => {
                 if (userError) {
-                  console.error('Failed to send copy to user:', userError);
+                  logMailFailure('Failed to send copy to user:', userError);
                   return res.send({
                     message: "Confession sent, but failed to send copy to your email.",
                     nlp: nlpResult,
@@ -746,17 +809,17 @@ app.post('/send-copy', async (req, res) => {
       const safeEarly = earlySolutionText || earlySolutionFallback;
       const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${safeEarly}\n---\n`;
       const userMailOptions = {
-        from: SMTP_FROM,
+        from: EMAIL_FROM,
         to: userEmail,
         subject: "Your Confession Copy - Sintok's Echoes",
         text: userMailText
       };
-      transporter.sendMail(userMailOptions, (userError, userInfo) => {
+      sendEmail(userMailOptions, (userError, userInfo) => {
         if (userError) {
-          console.error('Failed to send copy to user (/send-copy):', userError);
-          return res.status(502).send({ message: 'Failed to send a copy to your email.', emailError: userError && userError.message ? userError.message : String(userError) });
+          logMailFailure('Failed to send copy to user (/send-copy):', userError);
+          return res.status(502).send({ message: 'Failed to send a copy to your email.' });
         }
-        console.log('Copy email accepted by SMTP:', userInfo && userInfo.messageId ? userInfo.messageId : 'accepted');
+        console.log('Copy email accepted by provider:', userInfo && userInfo.messageId ? userInfo.messageId : 'accepted');
         res.send({ message: 'A copy of your confession was sent to your email.', earlySolution: safeEarly });
       });
     };
