@@ -8,6 +8,7 @@ const bodyParser = require("body-parser");
 const nodemailer = require("nodemailer");
 const cors = require("cors");
 const db = require("./db");
+const { createAdminAuth } = require('./admin_auth');
 const ENABLE_USER_SUGGESTIONS = process.env.ENABLE_USER_SUGGESTIONS === '1' || process.env.ENABLE_USER_SUGGESTIONS === 'true';
 const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
 const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
@@ -15,11 +16,19 @@ const SMTP_SECURE = process.env.SMTP_SECURE === '1' || process.env.SMTP_SECURE =
 const SMTP_USER = process.env.SMTP_USER;
 const SMTP_PASS = process.env.SMTP_PASS;
 const SMTP_FROM = process.env.SMTP_FROM || `"Sintok Echoes" <${SMTP_USER || 'sintokechoes@gmail.com'}>`;
+const adminAuth = createAdminAuth({
+  password: process.env.ADMIN_PASSWORD,
+  secureCookies: process.env.NODE_ENV === 'production'
+});
 
 // Startup checks for required sensitive environment variables
 // By default we warn instead of failing — this allows running the server in development without SMTP/GROQ.
 if (!SMTP_PASS) {
   console.warn('Warning: SMTP_PASS environment variable is not set. Email sending may fail or be disabled.');
+}
+
+if (!process.env.ADMIN_PASSWORD) {
+  console.warn('Warning: ADMIN_PASSWORD is not set. Admin features will be unavailable.');
 }
 
 if (ENABLE_USER_SUGGESTIONS && !process.env.GROQ_API_KEY) {
@@ -29,6 +38,10 @@ app.use(bodyParser.json());
 app.use(cors());
 app.use(express.static('public'));
 
+app.post('/admin/login', adminAuth.login);
+app.post('/admin/logout', adminAuth.logout);
+app.get('/admin/session', adminAuth.session);
+app.use('/api', adminAuth.requireAdmin);
 
 // API: Sentiment distribution for all time (overall)
 app.get('/api/sentimentdist/overall', (req, res) => {
@@ -308,7 +321,7 @@ app.get('/api/summary', analyticsSummaryHandler);
 
 // ...existing code...
 // Admin API: List/search confessions
-app.get('/admin/confessions', (req, res) => {
+app.get('/admin/confessions', adminAuth.requireAdmin, (req, res) => {
   // Support filtering by free-text `q` or structured filters: sentiment, topic, date
   const { q, sentiment, topic, date } = req.query;
   let sql = 'SELECT * FROM confessions';
@@ -360,7 +373,7 @@ app.get('/admin/confessions', (req, res) => {
 });
 
 // Admin API: Delete confession by id
-app.delete('/admin/confessions/:id', (req, res) => {
+app.delete('/admin/confessions/:id', adminAuth.requireAdmin, (req, res) => {
   const { id } = req.params;
   db.query('DELETE FROM confessions WHERE id = ?', [id], function (err, result) {
     if (err) {
@@ -441,7 +454,7 @@ app.post("/send", async (req, res) => {
         const safeEarlySolution = earlySolution || earlySolutionFallback;
         const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${safeEarlySolution}\n---\n`;
         const userMailOptions = {
-          from: '"Sintok Echoes" <sintokechoes@gmail.com>',
+          from: SMTP_FROM,
           to: userEmail,
           subject: "Your Confession Copy - Sintok's Echoes",
           text: userMailText
@@ -569,7 +582,7 @@ app.post("/send", async (req, res) => {
   mailText += `\nSentiment: ${sentimentLabel} (score: ${sentimentScore})\nTopic: ${topicLabel}`;
 
   const mailOptions = {
-    from: '"Sintok Echoes" <sintokechoes@gmail.com>',
+    from: SMTP_FROM,
     to: recipientEmail,
     subject: "New Anonymous Confession",
     text: mailText
@@ -619,7 +632,7 @@ app.post("/send", async (req, res) => {
             const earlySolutionFallback = "We're sorry — we couldn't generate suggestions at this time.";
             const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${earlySolutionFallback}\n---\n`;
             const userMailOptions = {
-              from: '"Sintok Echoes" <sintokechoes@gmail.com>',
+              from: SMTP_FROM,
               to: userEmail,
               subject: "Your Confession Copy - Sintok's Echoes",
               text: userMailText
@@ -650,7 +663,7 @@ app.post("/send", async (req, res) => {
               if (!earlySolution) earlySolution = "We're sorry — we couldn't generate suggestions at this time.";
               const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${earlySolution}\n---\n`;
               const userMailOptions = {
-                from: '"Sintok Echoes" <sintokechoes@gmail.com>',
+                from: SMTP_FROM,
                 to: userEmail,
                 subject: "Your Confession Copy - Sintok's Echoes",
                 text: userMailText
@@ -677,7 +690,7 @@ app.post("/send", async (req, res) => {
               const earlySolution = "We're sorry — we couldn't generate suggestions at this time.";
               const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${earlySolution}\n---\n`;
               const userMailOptions = {
-                from: '"Sintok Echoes" <sintokechoes@gmail.com>',
+                from: SMTP_FROM,
                 to: userEmail,
                 subject: "Your Confession Copy - Sintok's Echoes",
                 text: userMailText

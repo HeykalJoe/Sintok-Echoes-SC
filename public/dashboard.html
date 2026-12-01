@@ -11,8 +11,8 @@
     .admin-table { width:100%; border-collapse:collapse; margin-top:24px; background:#fff; border-radius:8px; overflow:hidden; }
     .admin-table th, .admin-table td { padding:12px 8px; border-bottom:1px solid #e0e0e0; text-align:left; }
     .admin-container { max-width:1100px; margin:40px auto; /* background removed so dashboard-theme.css can style it */ border-radius:12px; padding:32px 24px; box-shadow:0 2px 8px rgba(0,0,0,0.04); }
-    /* Hide management/search and auth on read-only dashboard */
-    #auth-container, .admin-subtitle, #search, #search-btn, #display-all-btn, #confessions-table { display:none !important; }
+    /* Hide management/search areas on the read-only dashboard */
+    .admin-subtitle, #search, #search-btn, #display-all-btn, #confessions-table { display:none !important; }
     /* Keep department Show Details available */
     .nav-links { display:flex; gap:12px; align-items:center; }
 
@@ -87,10 +87,20 @@
 
   <h1 class="admin-title" style="text-align:center;margin-top:32px;" data-i18n="dashboard.title">Dashboard</h1>
 
+  <div class="admin-container" id="auth-container">
+    <h2 style="margin-bottom:12px;">Admin Login</h2>
+    <input type="password" id="admin-password" autocomplete="current-password" placeholder="Enter admin password" style="padding:10px;width:250px;border-radius:6px;border:1px solid #ccc;font-size:16px;">
+    <button id="login-btn" class="send-button" type="button" style="margin-left:8px;">Login</button>
+    <div id="auth-status" role="status" style="margin-top:10px;"></div>
+  </div>
+
   <!-- Use the same analytics container as admin but read-only (management hidden via CSS) -->
   <!-- Content copied from admin view to preserve charts and summary -->
   <!-- For maintainability, this page intentionally mirrors admin.html but disables management controls -->
-  <div class="admin-container" id="admin-content">
+  <div class="admin-container" id="admin-content" style="display:none;">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
+      <button id="logout-btn" class="send-button" type="button">Log out</button>
+    </div>
     <!-- Wordcloud controls (kept so dashboard can switch ranges) -->
     <div style="margin-bottom:20px;">
       <label for="wc-range">Wordcloud range: </label>
@@ -661,11 +671,9 @@
       if (this.value === 'date') wcDate.style.display = '';
     });
 
-    // Initial draw on load: mirror admin default (overall)
-    window.addEventListener('load', async ()=>{
+    async function initializeDashboard() {
       try {
         wcRange.value = 'overall'; wcYear.style.display = 'none'; wcMonth.style.display = 'none'; wcDay.style.display = 'none'; wcDate.style.display = 'none';
-        // Draw overall set
         const wcRes = await fetch('/api/wordfreq/overall');
         if (wcRes.ok) {
           const wcData = await wcRes.json();
@@ -676,10 +684,67 @@
             setTimeout(()=>{ WordCloud(canvas, { list: wcData.list, gridSize: 8, weightFactor: function (size) { return Math.max(18, Math.min(size * 2, 60)); }, fontFamily: 'Arial, Helvetica, sans-serif', color: function() { const palette = ['#22223b', '#4ecdc4', '#e63946', '#f7b801', '#3a86ff', '#ffbe0b', '#8338ec']; return palette[Math.floor(Math.random() * palette.length)]; }, backgroundColor: '#fff', rotateRatio: 0.1, minRotation: 0, maxRotation: 0, drawOutOfBound: false, shuffle: true, ellipticity: 0.7, fontWeight: 'bold', hover: window.drawTooltip || null, click: null }); }, 50);
           } else { document.getElementById('wordcloud-canvas').style.display = 'none'; }
         }
-      } catch (e) {}
-      // draw charts and compute summary
-      const t = await drawTopicChart(); const s = await drawSentimentChart(); try { generateClientSummary(t, s, []); } catch(e){}
-      await drawUumSatisfaction();
+        const topicData = await drawTopicChart();
+        const sentimentData = await drawSentimentChart();
+        generateClientSummary(topicData, sentimentData, []);
+        await drawUumSatisfaction();
+      } catch (error) {
+        console.error('Failed to load dashboard analytics:', error);
+      }
+    }
+
+    const adminContent = document.getElementById('admin-content');
+    const authContainer = document.getElementById('auth-container');
+    const adminPassword = document.getElementById('admin-password');
+    const authStatus = document.getElementById('auth-status');
+
+    async function loginAdmin() {
+      authStatus.textContent = '';
+      try {
+        const response = await fetch('/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: adminPassword.value })
+        });
+        if (!response.ok) {
+          authStatus.textContent = response.status === 503
+            ? 'Admin login is not configured on the server.'
+            : 'Incorrect password.';
+          return;
+        }
+        adminPassword.value = '';
+        authContainer.style.display = 'none';
+        adminContent.style.display = '';
+        await initializeDashboard();
+      } catch (error) {
+        console.error('Admin login failed:', error);
+        authStatus.textContent = 'Unable to contact the server.';
+      }
+    }
+
+    async function logoutAdmin() {
+      await fetch('/admin/logout', { method: 'POST' });
+      adminContent.style.display = 'none';
+      authContainer.style.display = '';
+      authStatus.textContent = 'Logged out.';
+    }
+
+    document.getElementById('login-btn').addEventListener('click', loginAdmin);
+    adminPassword.addEventListener('keydown', event => {
+      if (event.key === 'Enter') loginAdmin();
+    });
+    document.getElementById('logout-btn').addEventListener('click', logoutAdmin);
+    window.addEventListener('load', async () => {
+      try {
+        const response = await fetch('/admin/session');
+        if (response.ok) {
+          authContainer.style.display = 'none';
+          adminContent.style.display = '';
+          await initializeDashboard();
+        }
+      } catch (error) {
+        console.error('Failed to restore admin session:', error);
+      }
     });
   </script>
 </body>

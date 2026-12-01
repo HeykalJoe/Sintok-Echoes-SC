@@ -97,6 +97,9 @@
   <h1 class="admin-title" data-i18n="admin.title" style="text-align:center;margin-top:32px;">Admin Dashboard</h1>
   <script src="i18n.js"></script>
   <div class="admin-container" id="admin-content" style="display:none;">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
+      <button id="logout-btn" class="send-button" type="button">Log out</button>
+    </div>
     <div style="margin-bottom:20px;">
       <label for="wc-range" data-i18n="dashboard.wordcloudRange">Wordcloud range: </label>
       <select id="wc-range">
@@ -531,65 +534,101 @@
       }
     });
     
-    const ADMIN_PASSWORD = '55555'; // Change this to your desired admin password
     const adminContent = document.getElementById('admin-content');
     const authContainer = document.getElementById('auth-container');
     const authStatus = document.getElementById('auth-status');
-    document.getElementById('login-btn').onclick = function() {
-      const pw = document.getElementById('admin-password').value;
-      if (pw === ADMIN_PASSWORD) {
-        authContainer.style.display = 'none';
-        adminContent.style.display = '';
-        // Load confessions and auto-render overall analytics
-        loadConfessions();
-        // set range to overall and hide extra inputs
-        wcRange.value = 'overall';
-        wcYear.style.display = 'none'; wcMonth.style.display = 'none'; wcDay.style.display = 'none'; wcDate.style.display = 'none';
-        // Auto-run overall analytics
-        (async () => {
-          try {
-            // draw wordcloud overall
-            const wcRes = await fetch('/api/wordfreq/overall');
-            if (wcRes.ok) {
-              const wcData = await wcRes.json();
-              const canvas = document.getElementById('wordcloud-canvas');
-              if (wcData.list && wcData.list.length > 0) {
-                canvas.style.display = '';
-                if (!canvas.width) canvas.width = 600;
-                if (!canvas.height) canvas.height = 350;
-                setTimeout(() => {
-                  WordCloud(canvas, {
-                    list: wcData.list,
-                    gridSize: 8,
-                    weightFactor: function (size) { return Math.max(18, Math.min(size * 2, 60)); },
-                    fontFamily: 'Arial, Helvetica, sans-serif',
-                    color: function() { const palette = ['#22223b', '#4ecdc4', '#e63946', '#f7b801', '#3a86ff', '#ffbe0b', '#8338ec']; return palette[Math.floor(Math.random() * palette.length)]; },
-                    backgroundColor: '#fff',
-                    rotateRatio: 0.1,
-                    minRotation: 0,
-                    maxRotation: 0,
-                    drawOutOfBound: false,
-                    shuffle: true,
-                    ellipticity: 0.7,
-                    fontWeight: 'bold',
-                    hover: window.drawTooltip || null,
-                    click: null
-                  });
-                }, 50);
-              } else {
-                canvas.style.display = 'none';
-              }
-            }
-          } catch (e) { /* ignore */ }
-          // draw topic and sentiment charts overall and generate client summary
-          const t = await drawTopicChart();
-          const s = await drawSentimentChart();
-          try { generateClientSummary(t, s, []); } catch(e){ }
-        })();
-      } else {
-        authStatus.textContent = 'Incorrect password.';
+    const adminPassword = document.getElementById('admin-password');
+
+    async function showAdminContent() {
+      authContainer.style.display = 'none';
+      adminContent.style.display = '';
+      await loadConfessions();
+      wcRange.value = 'overall';
+      wcYear.style.display = 'none'; wcMonth.style.display = 'none'; wcDay.style.display = 'none'; wcDate.style.display = 'none';
+
+      try {
+        const wcRes = await fetch('/api/wordfreq/overall');
+        if (wcRes.ok) {
+          const wcData = await wcRes.json();
+          const canvas = document.getElementById('wordcloud-canvas');
+          if (wcData.list && wcData.list.length > 0) {
+            canvas.style.display = '';
+            if (!canvas.width) canvas.width = 600;
+            if (!canvas.height) canvas.height = 350;
+            setTimeout(() => {
+              WordCloud(canvas, {
+                list: wcData.list,
+                gridSize: 8,
+                weightFactor: function (size) { return Math.max(18, Math.min(size * 2, 60)); },
+                fontFamily: 'Arial, Helvetica, sans-serif',
+                color: function() { const palette = ['#22223b', '#4ecdc4', '#e63946', '#f7b801', '#3a86ff', '#ffbe0b', '#8338ec']; return palette[Math.floor(Math.random() * palette.length)]; },
+                backgroundColor: '#fff',
+                rotateRatio: 0.1,
+                minRotation: 0,
+                maxRotation: 0,
+                drawOutOfBound: false,
+                shuffle: true,
+                ellipticity: 0.7,
+                fontWeight: 'bold',
+                hover: window.drawTooltip || null,
+                click: null
+              });
+            }, 50);
+          } else {
+            canvas.style.display = 'none';
+          }
+        }
+        const topicData = await drawTopicChart();
+        const sentimentData = await drawSentimentChart();
+        generateClientSummary(topicData, sentimentData, []);
+        await drawUumSatisfaction();
+      } catch (error) {
+        console.error('Failed to load admin analytics:', error);
       }
-    };
+    }
+
+    async function loginAdmin() {
+      authStatus.textContent = '';
+      try {
+        const response = await fetch('/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: adminPassword.value })
+        });
+        if (!response.ok) {
+          authStatus.textContent = response.status === 503
+            ? 'Admin login is not configured on the server.'
+            : 'Incorrect password.';
+          return;
+        }
+        adminPassword.value = '';
+        await showAdminContent();
+      } catch (error) {
+        console.error('Admin login failed:', error);
+        authStatus.textContent = 'Unable to contact the server.';
+      }
+    }
+
+    async function logoutAdmin() {
+      await fetch('/admin/logout', { method: 'POST' });
+      adminContent.style.display = 'none';
+      authContainer.style.display = '';
+      authStatus.textContent = 'Logged out.';
+    }
+
+    document.getElementById('login-btn').addEventListener('click', loginAdmin);
+    adminPassword.addEventListener('keydown', event => {
+      if (event.key === 'Enter') loginAdmin();
+    });
+    document.getElementById('logout-btn').addEventListener('click', logoutAdmin);
+    window.addEventListener('load', async () => {
+      try {
+        const response = await fetch('/admin/session');
+        if (response.ok) await showAdminContent();
+      } catch (error) {
+        console.error('Failed to restore admin session:', error);
+      }
+    });
 
     async function fetchConfessions(query = "") {
       try {
@@ -1187,16 +1226,8 @@
       }
     }
 
-    // Call drawUumSatisfaction on admin login auto-run and Confirm
-    const originalLogin = document.getElementById('login-btn').onclick;
-    // After login logic runs, draw UUM chart — handled already in login flow; ensure we call after auto-run
-    // Also call draw after Confirm is clicked (wordcloud-btn handler calls analytics funcs already)
+    // Refresh the UUM chart after the analytics controls run.
     (function attachUumHooks(){
-      const loginBtn = document.getElementById('login-btn');
-      loginBtn.addEventListener('click', function(){
-        // small delay to allow existing login flow to render analytics
-        setTimeout(() => { drawUumSatisfaction(); }, 700);
-      });
       const wcBtn = document.getElementById('wordcloud-btn');
       wcBtn.addEventListener('click', function(){ setTimeout(()=>{ drawUumSatisfaction(); }, 600); });
     })();
