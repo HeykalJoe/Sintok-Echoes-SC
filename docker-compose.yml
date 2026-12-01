@@ -8,32 +8,32 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - MYSQLHOST=mysql
-      - MYSQLPORT=3306
-      - MYSQLUSER=root
-      - MYSQLPASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
-      - MYSQLDATABASE=${DB_NAME:-confessiondb}
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGUSER=postgres
+      - PGPASSWORD=${PGPASSWORD:?Set PGPASSWORD in .env}
+      - PGDATABASE=${PGDATABASE:-confessiondb}
       - SMTP_USER=${SMTP_USER:-}
       - SMTP_PASS=${SMTP_PASS:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - ENABLE_USER_SUGGESTIONS=${ENABLE_USER_SUGGESTIONS:-false}
     depends_on:
-      mysql:
+      postgres:
         condition: service_healthy
     networks:
       - confession-network
 
-  mysql:
-    image: mysql:8.0
+  postgres:
+    image: postgres:16
     environment:
-      - MYSQL_ROOT_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
-      - MYSQL_DATABASE=${DB_NAME:-confessiondb}
+      - POSTGRES_PASSWORD=${PGPASSWORD:?Set PGPASSWORD in .env}
+      - POSTGRES_DB=${PGDATABASE:-confessiondb}
     ports:
-      - "127.0.0.1:3306:3306"
+      - "127.0.0.1:5432:5432"
     volumes:
-      - mysql_data:/var/lib/mysql
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -42,7 +42,7 @@ services:
       - confession-network
 
 volumes:
-  mysql_data:
+  postgres_data:
 
 networks:
   confession-network:

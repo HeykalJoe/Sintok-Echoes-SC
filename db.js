@@ -1,82 +1,91 @@
-// MySQL confession database setup
-const mysql = require('mysql2');
+const { Pool, types } = require('pg');
+const { toPostgresSql, toCallbackRows } = require('./postgres_db_compat');
 
-const isProduction = process.env.NODE_ENV === 'production';
+types.setTypeParser(types.builtins.INT8, value => {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : value;
+});
+
 const useSsl = process.env.DB_SSL === '1' || process.env.DB_SSL === 'true';
-const databaseUrl = process.env.MYSQL_URL || process.env.DATABASE_URL;
+const databaseUrl = process.env.DATABASE_URL;
 
 function createConfigFromUrl(urlString) {
   const url = new URL(urlString);
-  if (url.protocol !== 'mysql:') {
-    throw new Error('Database URL must use the mysql:// scheme.');
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    throw new Error('Database URL must use the postgres:// or postgresql:// scheme.');
   }
 
-  return {
-    host: url.hostname,
-    port: Number(url.port || 3306),
-    user: decodeURIComponent(url.username || ''),
-    password: decodeURIComponent(url.password || ''),
-    database: (url.pathname || '').replace(/^\//, '') || 'confessiondb',
-    ssl: useSsl ? { rejectUnauthorized: false } : undefined
-  };
+  const config = { connectionString: urlString };
+  if (useSsl) config.ssl = { rejectUnauthorized: false };
+  return config;
 }
-
-const localDbConfig = {
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME || 'confessiondb'
-};
-
-const railwayDbConfig = {
-  host: process.env.MYSQLHOST,
-  port: Number(process.env.MYSQLPORT || 3306),
-  user: process.env.MYSQLUSER,
-  password: process.env.MYSQLPASSWORD,
-  database: process.env.MYSQLDATABASE,
-  ssl: useSsl ? { rejectUnauthorized: false } : undefined
-};
 
 const connectionConfig = databaseUrl
   ? createConfigFromUrl(databaseUrl)
-  : (isProduction ? railwayDbConfig : localDbConfig);
+  : {
+      host: process.env.PGHOST,
+      port: Number(process.env.PGPORT || 5432),
+      user: process.env.PGUSER,
+      password: process.env.PGPASSWORD,
+      database: process.env.PGDATABASE || 'confessiondb',
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined
+    };
 
-if (
-  !connectionConfig.host ||
-  !connectionConfig.user ||
-  !connectionConfig.database ||
-  typeof connectionConfig.password !== 'string' ||
-  (isProduction && !connectionConfig.password)
-) {
+if (!databaseUrl && (!connectionConfig.host || !connectionConfig.user || !connectionConfig.password)) {
   throw new Error(
-    isProduction
-      ? 'Missing production MySQL configuration. Set MYSQL_URL or MYSQLHOST/MYSQLPORT/MYSQLUSER/MYSQLPASSWORD/MYSQLDATABASE.'
-      : 'Missing local MySQL configuration. Set DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME.'
+    'Missing PostgreSQL configuration. Set DATABASE_URL or PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE.'
   );
 }
 
-const db = mysql.createPool(connectionConfig);
+const databaseName = databaseUrl
+  ? decodeURIComponent(new URL(databaseUrl).pathname.replace(/^\//, ''))
+  : connectionConfig.database;
+if (!databaseName) {
+  throw new Error('PostgreSQL database name is missing from DATABASE_URL or PGDATABASE.');
+}
+const pool = new Pool({ ...connectionConfig, max: 10 });
 
-// Create a table named `confessions` with the columns the server expects.
-// Note: server.js inserts into `confessions` and includes a `recipient` column.
-const createTable = `CREATE TABLE IF NOT EXISTS confessions (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+const ready = pool.query(`CREATE TABLE IF NOT EXISTS confessions (
+  id SERIAL PRIMARY KEY,
   message TEXT NOT NULL,
   sentiment VARCHAR(50),
-  sentimentScore FLOAT,
+  "sentimentScore" REAL,
   topic VARCHAR(100),
   summary TEXT,
   recipient VARCHAR(255),
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-)`;
+  lang VARCHAR(8) DEFAULT 'en',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)`)
+  .then(() => pool.query('ALTER TABLE confessions ADD COLUMN IF NOT EXISTS recipient VARCHAR(255)'))
+  .then(() => pool.query('ALTER TABLE confessions ADD COLUMN IF NOT EXISTS lang VARCHAR(8) DEFAULT \'en\''))
+  .then(() => {
+    console.log('Connected to PostgreSQL database and ensured confessions table exists.');
+  });
 
-db.query(createTable, (err) => {
-  if (err) {
-    console.error('Failed to create confessions table:', err);
-  } else {
-    console.log('Connected to MySQL database and ensured confessions table exists.');
+function query(sql, params, callback) {
+  if (typeof params === 'function') {
+    callback = params;
+    params = [];
   }
-});
 
-module.exports = db;
+  const resultPromise = ready.then(() =>
+    pool.query(toPostgresSql(sql), params || [])
+  ).then(toCallbackRows);
+
+  if (typeof callback === 'function') {
+    resultPromise.then(
+      rows => callback(null, rows),
+      error => callback(error)
+    );
+    return;
+  }
+
+  return resultPromise;
+}
+
+module.exports = {
+  query,
+  end: () => pool.end(),
+  ready,
+  config: { database: databaseName }
+};

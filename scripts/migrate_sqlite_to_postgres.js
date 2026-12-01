@@ -2,9 +2,16 @@ require('dotenv').config({ quiet: true });
 
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
-const mysql = require('mysql2/promise');
+const { Client, types } = require('pg');
 
-const sourcePath = path.resolve(__dirname, '..', 'confessions.db');
+types.setTypeParser(types.builtins.INT8, value => {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : value;
+});
+
+const sourcePath = path.resolve(
+  process.env.SQLITE_SOURCE_PATH || path.resolve(__dirname, '..', 'confessions.db')
+);
 const confirmed = process.argv.includes('--confirm');
 const unexpectedArgs = process.argv.slice(2).filter(arg => arg !== '--confirm');
 
@@ -27,38 +34,49 @@ function querySource(source, sql, params = []) {
 }
 
 function getTargetConfig() {
-  const urlString = process.env.MYSQL_URL || process.env.DATABASE_URL;
+  const databaseUrl = process.env.DATABASE_URL;
   const useSsl = process.env.DB_SSL === '1' || process.env.DB_SSL === 'true';
 
-  if (urlString) {
-    const url = new URL(urlString);
-    if (url.protocol !== 'mysql:') {
-      throw new Error('Database URL must use the mysql:// scheme.');
+  if (databaseUrl) {
+    const url = new URL(databaseUrl);
+    if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+      throw new Error('DATABASE_URL must use the postgres:// or postgresql:// scheme.');
     }
 
-    return {
-      host: url.hostname,
-      port: Number(url.port || 3306),
-      user: decodeURIComponent(url.username || ''),
-      password: decodeURIComponent(url.password || ''),
-      database: decodeURIComponent(url.pathname.replace(/^\//, '')),
-      ssl: useSsl ? { rejectUnauthorized: false } : undefined
-    };
+    const config = { connectionString: databaseUrl };
+    if (useSsl) config.ssl = { rejectUnauthorized: false };
+    return config;
   }
 
   const config = {
-    host: process.env.MYSQLHOST,
-    port: Number(process.env.MYSQLPORT || 3306),
-    user: process.env.MYSQLUSER,
-    password: process.env.MYSQLPASSWORD,
-    database: process.env.MYSQLDATABASE,
+    host: process.env.PGHOST,
+    port: Number(process.env.PGPORT || 5432),
+    user: process.env.PGUSER,
+    password: process.env.PGPASSWORD,
+    database: process.env.PGDATABASE || 'confessiondb',
     ssl: useSsl ? { rejectUnauthorized: false } : undefined
   };
 
-  if (!config.host || !config.user || !config.password || !config.database) {
-    throw new Error('Set MYSQL_URL or MYSQLHOST/MYSQLPORT/MYSQLUSER/MYSQLPASSWORD/MYSQLDATABASE.');
+  if (!config.host || !config.user || !config.password) {
+    throw new Error('Set DATABASE_URL or PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE.');
   }
   return config;
+}
+
+async function ensureTargetSchema(target) {
+  await target.query(`CREATE TABLE IF NOT EXISTS confessions (
+    id SERIAL PRIMARY KEY,
+    message TEXT NOT NULL,
+    sentiment VARCHAR(50),
+    "sentimentScore" REAL,
+    topic VARCHAR(100),
+    summary TEXT,
+    recipient VARCHAR(255),
+    lang VARCHAR(8) DEFAULT 'en',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await target.query('ALTER TABLE confessions ADD COLUMN IF NOT EXISTS recipient VARCHAR(255)');
+  await target.query("ALTER TABLE confessions ADD COLUMN IF NOT EXISTS lang VARCHAR(8) DEFAULT 'en'");
 }
 
 async function main() {
@@ -79,7 +97,7 @@ async function main() {
     const [{ count }] = await querySource(source, 'SELECT COUNT(*) AS count FROM confessions');
     if (!confirmed) {
       console.log(`Dry run: found ${count} source records. No records were copied.`);
-      console.log('After configuring Railway MySQL, run: npm run migrate:sqlite -- --confirm');
+      console.log('After configuring the PostgreSQL target, run: npm run migrate:sqlite -- --confirm');
       return;
     }
 
@@ -92,34 +110,25 @@ async function main() {
       return;
     }
 
-    const target = await mysql.createConnection(getTargetConfig());
+    const target = new Client(getTargetConfig());
+    await target.connect();
     try {
-      await target.query(`CREATE TABLE IF NOT EXISTS confessions (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        message TEXT NOT NULL,
-        sentiment VARCHAR(50),
-        sentimentScore FLOAT,
-        topic VARCHAR(100),
-        summary TEXT,
-        recipient VARCHAR(255),
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )`);
-
-      await target.beginTransaction();
+      await ensureTargetSchema(target);
+      await target.query('BEGIN');
       try {
-        const [existing] = await target.query(
-          'SELECT COUNT(*) AS count FROM confessions WHERE id IN (?)',
+        const existing = await target.query(
+          'SELECT id FROM confessions WHERE id = ANY($1::int[]) LIMIT 1',
           [rows.map(row => row.id)]
         );
-        if (Number(existing[0].count) > 0) {
+        if (existing.rowCount > 0) {
           throw new Error('The target database already contains one or more source IDs; no rows were changed.');
         }
 
         const insert = `INSERT INTO confessions
-          (id, message, sentiment, sentimentScore, topic, summary, recipient, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`;
+          (id, message, sentiment, "sentimentScore", topic, summary, recipient, created_at)
+          VALUES ($1, $2, $3, $4, $5, $6, NULL, $7)`;
         for (const row of rows) {
-          await target.execute(insert, [
+          await target.query(insert, [
             row.id,
             row.message,
             row.sentiment,
@@ -129,13 +138,21 @@ async function main() {
             row.created_at
           ]);
         }
-        await target.commit();
+
+        await target.query(
+          `SELECT setval(
+            pg_get_serial_sequence('confessions', 'id'),
+            COALESCE((SELECT MAX(id) FROM confessions), 1),
+            EXISTS (SELECT 1 FROM confessions)
+          )`
+        );
+        await target.query('COMMIT');
       } catch (error) {
-        await target.rollback();
+        await target.query('ROLLBACK');
         throw error;
       }
 
-      console.log(`Migration complete: copied ${rows.length} records to MySQL.`);
+      console.log(`Migration complete: copied ${rows.length} records to PostgreSQL.`);
     } finally {
       await target.end();
     }
@@ -147,6 +164,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error('SQLite-to-MySQL migration failed:', error.message);
+  console.error('SQLite-to-PostgreSQL migration failed:', error.message);
   process.exitCode = 1;
 });

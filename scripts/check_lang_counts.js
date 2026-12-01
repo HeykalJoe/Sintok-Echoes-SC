@@ -13,7 +13,7 @@ async function run() {
     const totalMissing = (missing && missing[0] && missing[0].cnt) ? missing[0].cnt : 0;
     console.log('Rows with NULL/empty lang:', totalMissing);
 
-    const byLang = await query("SELECT IFNULL(lang,'(null)') as lang, COUNT(*) as cnt FROM confessions GROUP BY lang ORDER BY cnt DESC");
+    const byLang = await query("SELECT COALESCE(lang,'(null)') as lang, COUNT(*) as cnt FROM confessions GROUP BY lang ORDER BY cnt DESC");
     console.log('\nCounts by lang:');
     for (const r of byLang) {
       console.log(`${r.lang}\t: ${r.cnt}`);

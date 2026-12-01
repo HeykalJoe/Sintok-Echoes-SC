@@ -41,7 +41,7 @@ app.get('/api/sentimentdist/overall', (req, res) => {
 // API: Sentiment distribution for a specific year
 app.get('/api/sentimentdist/year/:year', (req, res) => {
   const { year } = req.params;
-  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE YEAR(created_at) = ? GROUP BY sentiment', [year], (err, results) => {
+  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE EXTRACT(YEAR FROM created_at) = ? GROUP BY sentiment', [year], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ sentiments: results });
   });
@@ -50,7 +50,7 @@ app.get('/api/sentimentdist/year/:year', (req, res) => {
 // API: Sentiment distribution for a specific month
 app.get('/api/sentimentdist/month/:year/:month', (req, res) => {
   const { year, month } = req.params;
-  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE YEAR(created_at) = ? AND MONTH(created_at) = ? GROUP BY sentiment', [year, month], (err, results) => {
+  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE EXTRACT(YEAR FROM created_at) = ? AND EXTRACT(MONTH FROM created_at) = ? GROUP BY sentiment', [year, month], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ sentiments: results });
   });
@@ -59,7 +59,7 @@ app.get('/api/sentimentdist/month/:year/:month', (req, res) => {
 // API: Sentiment distribution for a specific week (year + ISO week number)
 app.get('/api/sentimentdist/week/:year/:week', (req, res) => {
   const { year, week } = req.params;
-  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE YEAR(created_at) = ? AND WEEK(created_at,1) = ? GROUP BY sentiment', [year, week], (err, results) => {
+  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE EXTRACT(ISOYEAR FROM created_at) = ? AND EXTRACT(WEEK FROM created_at) = ? GROUP BY sentiment', [year, week], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ sentiments: results });
   });
@@ -68,7 +68,7 @@ app.get('/api/sentimentdist/week/:year/:week', (req, res) => {
 // API: Sentiment distribution for a specific day of week
 app.get('/api/sentimentdist/day/:day', (req, res) => {
   const { day } = req.params;
-  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE DAYOFWEEK(created_at) = ? GROUP BY sentiment', [day], (err, results) => {
+  db.query('SELECT sentiment, COUNT(*) as count FROM confessions WHERE (EXTRACT(DOW FROM created_at)::int + 1) = ? GROUP BY sentiment', [day], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ sentiments: results });
   });
@@ -95,7 +95,7 @@ app.get('/api/topicdist/overall', (req, res) => {
 // API: Topic distribution for a specific year
 app.get('/api/topicdist/year/:year', (req, res) => {
   const { year } = req.params;
-  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE YEAR(created_at) = ? GROUP BY topic', [year], (err, results) => {
+  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE EXTRACT(YEAR FROM created_at) = ? GROUP BY topic', [year], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ topics: results });
   });
@@ -104,7 +104,7 @@ app.get('/api/topicdist/year/:year', (req, res) => {
 // API: Topic distribution for a specific month
 app.get('/api/topicdist/month/:year/:month', (req, res) => {
   const { year, month } = req.params;
-  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE YEAR(created_at) = ? AND MONTH(created_at) = ? GROUP BY topic', [year, month], (err, results) => {
+  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE EXTRACT(YEAR FROM created_at) = ? AND EXTRACT(MONTH FROM created_at) = ? GROUP BY topic', [year, month], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ topics: results });
   });
@@ -113,7 +113,7 @@ app.get('/api/topicdist/month/:year/:month', (req, res) => {
 // API: Topic distribution for a specific week (year + ISO week number)
 app.get('/api/topicdist/week/:year/:week', (req, res) => {
   const { year, week } = req.params;
-  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE YEAR(created_at) = ? AND WEEK(created_at,1) = ? GROUP BY topic', [year, week], (err, results) => {
+  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE EXTRACT(ISOYEAR FROM created_at) = ? AND EXTRACT(WEEK FROM created_at) = ? GROUP BY topic', [year, week], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ topics: results });
   });
@@ -122,7 +122,7 @@ app.get('/api/topicdist/week/:year/:week', (req, res) => {
 // API: Topic distribution for a specific day of week
 app.get('/api/topicdist/day/:day', (req, res) => {
   const { day } = req.params;
-  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE DAYOFWEEK(created_at) = ? GROUP BY topic', [day], (err, results) => {
+  db.query('SELECT topic, COUNT(*) as count FROM confessions WHERE (EXTRACT(DOW FROM created_at)::int + 1) = ? GROUP BY topic', [day], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     res.json({ topics: results });
   });
@@ -152,7 +152,7 @@ app.get('/api/wordfreq/overall', (req, res) => {
 // API: Get word frequency for a specific year
 app.get('/api/wordfreq/year/:year', (req, res) => {
   const { year } = req.params;
-  db.query('SELECT message FROM confessions WHERE YEAR(created_at) = ?', [year], (err, results) => {
+  db.query('SELECT message FROM confessions WHERE EXTRACT(YEAR FROM created_at) = ?', [year], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     const allText = results.map(r => r.message).join(' ');
     const { extractWordFrequency } = require('./nlp');
@@ -164,7 +164,7 @@ app.get('/api/wordfreq/year/:year', (req, res) => {
 // API: Get word frequency for a specific month (format: /month/:year/:month)
 app.get('/api/wordfreq/month/:year/:month', (req, res) => {
   const { year, month } = req.params;
-  db.query('SELECT message FROM confessions WHERE YEAR(created_at) = ? AND MONTH(created_at) = ?', [year, month], (err, results) => {
+  db.query('SELECT message FROM confessions WHERE EXTRACT(YEAR FROM created_at) = ? AND EXTRACT(MONTH FROM created_at) = ?', [year, month], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     const allText = results.map(r => r.message).join(' ');
     const { extractWordFrequency } = require('./nlp');
@@ -176,7 +176,7 @@ app.get('/api/wordfreq/month/:year/:month', (req, res) => {
 // API: Get word frequency for a specific week (year + ISO week number)
 app.get('/api/wordfreq/week/:year/:week', (req, res) => {
   const { year, week } = req.params;
-  db.query('SELECT message FROM confessions WHERE YEAR(created_at) = ? AND WEEK(created_at,1) = ?', [year, week], (err, results) => {
+  db.query('SELECT message FROM confessions WHERE EXTRACT(ISOYEAR FROM created_at) = ? AND EXTRACT(WEEK FROM created_at) = ?', [year, week], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     const allText = results.map(r => r.message).join(' ');
     const { extractWordFrequency } = require('./nlp');
@@ -188,7 +188,7 @@ app.get('/api/wordfreq/week/:year/:week', (req, res) => {
 // API: Get word frequency for a specific day of week (format: /day/:day, where day=0-6)
 app.get('/api/wordfreq/day/:day', (req, res) => {
   const { day } = req.params;
-  db.query('SELECT message FROM confessions WHERE DAYOFWEEK(created_at) = ?', [day], (err, results) => {
+  db.query('SELECT message FROM confessions WHERE (EXTRACT(DOW FROM created_at)::int + 1) = ?', [day], (err, results) => {
     if (err) return res.status(500).json({ error: 'DB error' });
     const allText = results.map(r => r.message).join(' ');
     const { extractWordFrequency } = require('./nlp');
@@ -203,7 +203,7 @@ app.get('/api/wordfreq', (req, res) => {
   if (!date) return res.status(400).json({ error: 'Missing date' });
 
   db.query(
-    'SELECT message FROM confessions WHERE DATE(created_at) = ?',
+    'SELECT message FROM confessions WHERE created_at::date = ?',
     [date],
     (err, results) => {
       if (err) return res.status(500).json({ error: 'DB error' });
@@ -225,14 +225,14 @@ async function analyticsSummaryHandler(req, res) {
     let where = '';
     const params = [];
     if (range === 'year' && year) {
-      where = 'WHERE YEAR(created_at) = ?'; params.push(year);
+      where = 'WHERE EXTRACT(YEAR FROM created_at) = ?'; params.push(year);
     } else if (range === 'month' && year && month) {
-      where = 'WHERE YEAR(created_at) = ? AND MONTH(created_at) = ?'; params.push(year, month);
+      where = 'WHERE EXTRACT(YEAR FROM created_at) = ? AND EXTRACT(MONTH FROM created_at) = ?'; params.push(year, month);
     } else if (range === 'day' && day) {
       // day expected as 1-7 (Sunday=1)
-      where = 'WHERE DAYOFWEEK(created_at) = ?'; params.push(day);
+      where = 'WHERE (EXTRACT(DOW FROM created_at)::int + 1) = ?'; params.push(day);
     } else if (range === 'date' && date) {
-      where = 'WHERE DATE(created_at) = ?'; params.push(date);
+      where = 'WHERE created_at::date = ?'; params.push(date);
     } else if (range === 'overall') {
       where = '';
     } else {
@@ -241,7 +241,8 @@ async function analyticsSummaryHandler(req, res) {
 
   // 1) Total count
   const totalSql = `SELECT COUNT(*) as total FROM confessions ${where}`;
-    
+    const totalRows = await new Promise((resolve, reject) => db.query(totalSql, params, (e, r) => e ? reject(e) : resolve(r)));
+    const total = totalRows[0].total;
     
     const topicSql = `SELECT topic, COUNT(*) as cnt FROM confessions ${where} GROUP BY topic ORDER BY cnt DESC LIMIT 3`;
     const topicRes = await new Promise((resolve, reject) => db.query(topicSql, params, (e, r) => e ? reject(e) : resolve(r)));
@@ -255,7 +256,7 @@ async function analyticsSummaryHandler(req, res) {
     const topSentiment = sentiments.reduce((a, b) => (a.count > b.count ? a : b), sentiments[0]);
 
     // 4) Peak hours (top 3 hours)
-    const hourSql = `SELECT HOUR(created_at) as hr, COUNT(*) as cnt FROM confessions ${where} GROUP BY hr ORDER BY cnt DESC LIMIT 3`;
+    const hourSql = `SELECT EXTRACT(HOUR FROM created_at)::int as hr, COUNT(*) as cnt FROM confessions ${where} GROUP BY hr ORDER BY cnt DESC LIMIT 3`;
     const hourRes = await new Promise((resolve, reject) => db.query(hourSql, params, (e, r) => e ? reject(e) : resolve(r)));
     const peakHours = (hourRes || []).map(r => ({ hour: r.hr, count: r.cnt, pct: Math.round((r.cnt / total) * 100) }));
 
@@ -315,7 +316,7 @@ app.get('/admin/confessions', (req, res) => {
   const params = [];
 
   if (q && q.toString().trim()) {
-    clauses.push('(message LIKE ? OR summary LIKE ? OR topic LIKE ? OR sentiment LIKE ?)');
+    clauses.push('(message ILIKE ? OR summary ILIKE ? OR topic ILIKE ? OR sentiment ILIKE ?)');
     const like = `%${q}%`;
     params.push(like, like, like, like);
   }
@@ -328,13 +329,13 @@ app.get('/admin/confessions', (req, res) => {
 
   if (topic && topic.toString().trim()) {
     // Allow partial matching for topic
-    clauses.push('topic LIKE ?');
+    clauses.push('topic ILIKE ?');
     params.push(`%${topic}%`);
   }
 
   if (date && date.toString().trim()) {
     // Expecting YYYY-MM-DD format; compare DATE(created_at)
-    clauses.push('DATE(created_at) = ?');
+    clauses.push('created_at::date = ?');
     params.push(date);
   }
 
@@ -345,8 +346,8 @@ app.get('/admin/confessions', (req, res) => {
   // Optional sort parameter (safe whitelist)
   const sort = (req.query.sort || '').toString();
   let orderClause = ' ORDER BY created_at DESC';
-  if (sort === 'sentimentScore_asc') orderClause = ' ORDER BY sentimentScore ASC, created_at DESC';
-  else if (sort === 'sentimentScore_desc') orderClause = ' ORDER BY sentimentScore DESC, created_at DESC';
+  if (sort === 'sentimentScore_asc') orderClause = ' ORDER BY "sentimentScore" ASC, created_at DESC';
+  else if (sort === 'sentimentScore_desc') orderClause = ' ORDER BY "sentimentScore" DESC, created_at DESC';
 
   sql += orderClause;
   db.query(sql, params, (err, results) => {
@@ -576,7 +577,7 @@ app.post("/send", async (req, res) => {
 
   // Save confession to database (include recipient email for downstream analytics)
   db.query(
-    `INSERT INTO confessions (message, sentiment, sentimentScore, topic, summary, recipient, lang) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO confessions (message, sentiment, "sentimentScore", topic, summary, recipient, lang) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     [
       message,
       sentimentLabel,
@@ -770,13 +771,13 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('PORT must be an integer between 1 and 65535.');
 }
 
-initTransporter().then(() => {
-  app.listen(port, () => {
-    console.log(`Server listening on port ${port}`);
+Promise.all([initTransporter(), db.ready])
+  .then(() => {
+    app.listen(port, () => {
+      console.log(`Server listening on port ${port}`);
+    });
+  })
+  .catch(err => {
+  console.error('Application initialization failed:', err);
+  process.exitCode = 1;
   });
-}).catch(err => {
-  console.error('initTransporter failed:', err);
-  app.listen(port, () => {
-    console.log(`Server listening on port ${port} (transporter init failed)`);
-  });
-});

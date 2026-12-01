@@ -20,19 +20,8 @@ async function query(sql, params=[]) {
 }
 
 async function ensureLangColumn() {
-  // Check information_schema for column
-  const sql = `SELECT COUNT(*) as cnt FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'confessions' AND COLUMN_NAME = 'lang'`;
-  const dbName = (db.config && db.config.database) || process.env.DB_NAME || null;
-  if (!dbName) throw new Error('Cannot determine database name from db config');
-  const res = await query(sql, [dbName]);
-  const exists = res && res[0] && res[0].cnt > 0;
-  if (exists) {
-    console.log('lang column already exists.');
-    return;
-  }
-  console.log('Adding lang column to confessions...');
-  await query("ALTER TABLE confessions ADD COLUMN lang VARCHAR(8) DEFAULT 'en'");
-  console.log('Added lang column (default en).');
+  await query("ALTER TABLE confessions ADD COLUMN IF NOT EXISTS lang VARCHAR(8) DEFAULT 'en'");
+  console.log('lang column is ready.');
 }
 
 async function backfillBatch(batchSize=500) {
