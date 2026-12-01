@@ -79,7 +79,7 @@
   },
   "confirm": {
     "delete": "Adakah anda pasti mahu memadam luahan ini?",
-    "copyPrompt": "Adakah anda mahu salinan luahan anda dihantar ke e-mel anda?"
+    "copyPrompt": "Adakah anda mahu salinan luahan anda berserta cadangan awal dihantar ke e-mel anda?"
   },
   "status": {
     "confessionSent": "Luahan berjaya dihantar!",

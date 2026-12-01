@@ -80,7 +80,7 @@
   },
   "confirm": {
     "delete": "Are you sure you want to delete this confession?",
-    "copyPrompt": "Do you want a copy of your confession to be sent to your email?"
+    "copyPrompt": "Would you like a copy of your confession, including early suggestions, sent to your email?"
   },
   "status": {
     "confessionSent": "Confession sent successfully!",
