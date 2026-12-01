@@ -201,7 +201,7 @@
       if (response.ok) {
         const wantsCopy = window.confirm((window.__i18n && window.__i18n.t) ? window.__i18n.t('confirm.copyPrompt','Do you want a copy of your confession to be sent to your email?') : 'Do you want a copy of your confession to be sent to your email?');
         if (wantsCopy) {
-          let userEmail = prompt((window.__i18n && window.__i18n.t) ? window.__i18n.t('prompt.enterEmail','Please enter your email address:') : 'Please enter your email address:');
+          let userEmail = prompt((window.__i18n && window.__i18n.t) ? window.__i18n.t('prompt.enterEmail','Please enter your email address to receive your confession copy along with early suggestions:') : 'Please enter your email address to receive your confession copy along with early suggestions:');
           if (userEmail && userEmail.includes('@')) {
             const copyResponse = await fetch('/send-copy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, userEmail, lang: currentLang }) });
             let copyData = {};
