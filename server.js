@@ -9,10 +9,16 @@ const nodemailer = require("nodemailer");
 const cors = require("cors");
 const db = require("./db");
 const ENABLE_USER_SUGGESTIONS = process.env.ENABLE_USER_SUGGESTIONS === '1' || process.env.ENABLE_USER_SUGGESTIONS === 'true';
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
+const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
+const SMTP_SECURE = process.env.SMTP_SECURE === '1' || process.env.SMTP_SECURE === 'true' || SMTP_PORT === 465;
+const SMTP_USER = process.env.SMTP_USER;
+const SMTP_PASS = process.env.SMTP_PASS;
+const SMTP_FROM = process.env.SMTP_FROM || `"Sintok Echoes" <${SMTP_USER || 'sintokechoes@gmail.com'}>`;
 
 // Startup checks for required sensitive environment variables
 // By default we warn instead of failing — this allows running the server in development without SMTP/GROQ.
-if (!process.env.SMTP_PASS) {
+if (!SMTP_PASS) {
   console.warn('Warning: SMTP_PASS environment variable is not set. Email sending may fail or be disabled.');
 }
 
@@ -367,26 +373,38 @@ app.delete('/admin/confessions/:id', (req, res) => {
 // Prepare transporter variable. We'll initialize it on startup with initTransporter().
 let transporter = null;
 
-// Initialize SMTP transporter with provided credentials, otherwise create an Ethereal test account for dev
+function createSmtpTransporter() {
+  if (!SMTP_USER || !SMTP_PASS) return null;
+
+  return nodemailer.createTransport({
+    host: SMTP_HOST,
+    port: SMTP_PORT,
+    secure: SMTP_SECURE,
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+    pool: true,
+    maxConnections: 2,
+    maxMessages: 100,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000
+  });
+}
+
+// Initialize SMTP transporter with provided credentials.
 async function initTransporter() {
-  // If user provided SMTP creds, try to verify them first
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-    try {
-      const t = nodemailer.createTransport({
-        service: 'gmail',
-        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-      });
-      await t.verify();
-      transporter = t;
-      console.log('SMTP transporter verified using provided credentials.');
-      return;
-    } catch (e) {
-      console.warn('Provided SMTP credentials failed to verify:', e && e.message ? e.message : e);
-      // fall through to Ethereal creation
-    }
+  const t = createSmtpTransporter();
+  if (t) {
+    transporter = t;
+    console.log(`SMTP transporter initialized for ${SMTP_HOST}:${SMTP_PORT}.`);
+    return;
   }
 
-  // Create Ethereal account for development/testing so missing or invalid SMTP doesn't stop the app
+  if (process.env.NODE_ENV === 'production') {
+    console.error('SMTP is not configured. Set SMTP_USER and SMTP_PASS for real email sending.');
+    transporter = null;
+    return;
+  }
+
   try {
     const testAccount = await nodemailer.createTestAccount();
     transporter = nodemailer.createTransport({
@@ -395,10 +413,10 @@ async function initTransporter() {
       secure: false,
       auth: { user: testAccount.user, pass: testAccount.pass }
     });
-  console.log('Using Ethereal test account for email (development only).');
+    console.log('Using Ethereal test account for email (development only).');
   } catch (e) {
     console.error('Failed to create Ethereal test account:', e);
-    // Leave transporter null; callers will see errors when attempting to send
+    transporter = null;
   }
 }
 
@@ -714,7 +732,7 @@ app.post('/send-copy', async (req, res) => {
       const safeEarly = earlySolutionText || earlySolutionFallback;
       const userMailText = `${message}\n\n---\nEarly suggestions (quick):\n${safeEarly}\n---\n`;
       const userMailOptions = {
-        from: '"Sintok Echoes" <sintokechoes@gmail.com>',
+        from: SMTP_FROM,
         to: userEmail,
         subject: "Your Confession Copy - Sintok's Echoes",
         text: userMailText
@@ -722,8 +740,9 @@ app.post('/send-copy', async (req, res) => {
       transporter.sendMail(userMailOptions, (userError, userInfo) => {
         if (userError) {
           console.error('Failed to send copy to user (/send-copy):', userError);
-          return res.send({ message: 'Failed to send a copy to your email.', emailError: userError && userError.message ? userError.message : String(userError) });
+          return res.status(502).send({ message: 'Failed to send a copy to your email.', emailError: userError && userError.message ? userError.message : String(userError) });
         }
+        console.log('Copy email accepted by SMTP:', userInfo && userInfo.messageId ? userInfo.messageId : 'accepted');
         res.send({ message: 'A copy of your confession was sent to your email.', earlySolution: safeEarly });
       });
     };
@@ -746,15 +765,18 @@ app.post('/send-copy', async (req, res) => {
 });
 
 // Initialize transporter then start server
+const port = Number(process.env.PORT || 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('PORT must be an integer between 1 and 65535.');
+}
+
 initTransporter().then(() => {
-  const port = process.env.PORT || 5000;
   app.listen(port, () => {
-    console.log(`Server running on http://localhost:${port}`);
+    console.log(`Server listening on port ${port}`);
   });
 }).catch(err => {
   console.error('initTransporter failed:', err);
-  const port = process.env.PORT || 5000;
   app.listen(port, () => {
-    console.log(`Server running on http://localhost:${port} (transporter init failed)`);
+    console.log(`Server listening on port ${port} (transporter init failed)`);
   });
 });

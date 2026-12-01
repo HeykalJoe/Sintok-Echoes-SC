@@ -7,27 +7,37 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - DB_HOST=mysql
-      - DB_USER=root
-      - DB_PASSWORD=${DB_PASSWORD:-root}
-      - DB_NAME=${DB_NAME:-confession_db}
-      - SMTP_PASS=${SMTP_PASS}
-      - GROQ_API_KEY=${GROQ_API_KEY}
+      - PORT=3000
+      - MYSQLHOST=mysql
+      - MYSQLPORT=3306
+      - MYSQLUSER=root
+      - MYSQLPASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      - MYSQLDATABASE=${DB_NAME:-confessiondb}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
       - ENABLE_USER_SUGGESTIONS=${ENABLE_USER_SUGGESTIONS:-false}
     depends_on:
-      - mysql
+      mysql:
+        condition: service_healthy
     networks:
       - confession-network
 
   mysql:
     image: mysql:8.0
     environment:
-      - MYSQL_ROOT_PASSWORD=${DB_PASSWORD:-root}
-      - MYSQL_DATABASE=${DB_NAME:-confession_db}
+      - MYSQL_ROOT_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      - MYSQL_DATABASE=${DB_NAME:-confessiondb}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
     networks:
       - confession-network
 

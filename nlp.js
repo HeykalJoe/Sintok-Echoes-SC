@@ -114,9 +114,9 @@ const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
 /* The base URL is the “OpenAI‑compatible” one.  Note the `/openai`. */
 const BASE_URL = 'https://api.groq.com/openai/v1';
-const DEFAULT_MODEL = 'llama-3.1-8b-instant';
+const DEFAULT_MODEL = 'openai/gpt-oss-20b';
 /* Optional override for Malay-specific Groq model */
-const GROQ_MS_MODEL = process.env.GROQ_MS_MODEL || 'llama-3.3-70b-versatile';
+const GROQ_MS_MODEL = process.env.GROQ_MS_MODEL || 'openai/gpt-oss-120b';
 
 /* NOTE: This project uses GroqCloud for all NLP tasks. */
 
